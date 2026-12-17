@@ -1,0 +1,55 @@
+name: Aether CPU training preflight
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/aether-cpu-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check CPU and memory
+        run: |
+          nproc
+          free -h
+          df -h .
+      - name: Verify configured private Drive and create test marker
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.parse
+          params={k:os.environ['GOOGLE_'+k.upper()] for k in ('client_id','client_secret','refresh_token')}
+          params['grant_type']='refresh_token'
+          with urllib.request.urlopen('https://oauth2.googleapis.com/token',data=urllib.parse.urlencode(params).encode(),timeout=20) as r:
+              token=json.load(r)['access_token']
+          def api(path,body=None):
+              req=urllib.request.Request('https://www.googleapis.com/drive/v3/'+path,data=json.dumps(body).encode() if body is not None else None,headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              with urllib.request.urlopen(req,timeout=20) as r: return json.load(r)
+          info=api('about?fields=user(emailAddress)')
+          assert info['user']['emailAddress'].lower()=='convertvideo450@gmail.com', 'Unexpected Drive account'
+          api('files?fields=id',{'name':'Aether-CPU-Training-Preflight-20261217','mimeType':'application/vnd.google-apps.folder'})
+          print('Private Drive marker created')
+          PY
+      - name: Validate CPU PyTorch environment
+        run: |
+          python3 -m pip install --no-cache-dir torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python3 - <<'PY'
+          import torch
+          torch.set_num_threads(4)
+          x=torch.randn(128,128)
+          m=torch.nn.Linear(128,128)
+          opt=torch.optim.AdamW(m.parameters())
+          for _ in range(3):
+              opt.zero_grad()
+              loss=m(x).square().mean()
+              loss.backward()
+              opt.step()
+          assert torch.isfinite(loss)
+          print('CPU optimizer test passed')
+          PY
