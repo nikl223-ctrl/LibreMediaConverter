@@ -1,0 +1,49 @@
+name: Qwen CPU training
+on:
+  workflow_dispatch:
+    inputs:
+      workers:
+        description: Pilot (1) or full round (20)
+        type: choice
+        options: ['1','20']
+        default: '1'
+permissions:
+  contents: read
+concurrency:
+  group: qwen-cpu-training
+  cancel-in-progress: false
+jobs:
+  train:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: ${{ fromJSON(inputs.workers == '20' && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20]' || '[1]') }}
+    env:
+      WORKER: ${{ matrix.worker }}
+      SFTP_HOST: ${{ secrets.TRAIN_SFTP_HOST }}
+      SFTP_PORT: ${{ secrets.TRAIN_SFTP_PORT }}
+      SFTP_USER: ${{ secrets.TRAIN_SFTP_USER }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Configure restricted transfer
+        env:
+          SSH_KEY: ${{ secrets.TRAIN_SFTP_KEY }}
+          SSH_HOSTS: ${{ secrets.TRAIN_SFTP_KNOWN_HOSTS }}
+        run: |
+          test -n "$SSH_KEY" && test -n "$SSH_HOSTS" && test -n "$SFTP_HOST" && test -n "$SFTP_PORT" && test -n "$SFTP_USER"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          printf '%s\n' "$SSH_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519 ~/.ssh/known_hosts
+      - name: Install CPU dependencies
+        run: |
+          pip install --no-cache-dir torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --no-cache-dir transformers==4.51.3 peft==0.15.2 accelerate==1.6.0 pandas==2.2.3 pyarrow==19.0.1 requests==2.32.5
+      - name: Continue LoRA training
+        run: python experiments/aether-ai-training/train.py
